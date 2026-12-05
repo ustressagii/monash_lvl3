@@ -1,0 +1,326 @@
+---
+title: "ETC3420 Assignment"
+format: html
+editor: visual
+---
+
+```{r}
+#|warning: FALSE
+library(dplyr)
+claims<-read.csv('Q1 data.csv')
+```
+
+## Data Cleaning
+
+```{r}
+# Remove observations with missing values
+claims <- na.omit(claims)
+
+# Extract number of claims over 4 years
+N4 <- claims$ClaimNumber
+
+# Extract individual claim amounts corresponding to actual claims
+claim_cols <- grep("^Claim.size_", names(claims), value = TRUE)
+
+claim_amounts <- unlist(
+  lapply(seq_len(nrow(claims)), function(i) {
+    n <- claims$ClaimNumber[i]
+    
+    if (n > 0) {
+      as.numeric(claims[i, claim_cols[seq_len(n)]])
+    } else {
+      numeric(0)
+    }
+  })
+)
+```
+
+## Part 1: Ruin Theory
+
+### Question 1
+
+#### MLE
+
+##### Lambda estimate
+
+```{r}
+lambda_MLE <- mean(N4)/4
+lambda_MLE
+```
+
+##### Mu and sigma estimates
+
+$$l(\mu,\sigma)=\sum_{i=1}^nlnf_X(Xi;\mu,\sigma)$$
+
+$$\frac{dl}{d\mu,\sigma}\sum_{i=1}^nlnf_X(Xi;\mu,\sigma)=0$$
+
+```{r}
+likelihood_function <- function(parameters, data) {
+  mu <- parameters[1]
+  sigma <- parameters[2]
+  n <- length(data)
+  
+  log_likelihood <- sum(
+    dlnorm(data, meanlog = mu, sdlog = sigma, log = TRUE)
+  )
+  return(-log_likelihood)  
+}
+result <- optim(
+  par = c(1,1),
+  fn = likelihood_function,
+  data = claim_amounts
+)
+
+
+mu_MLE <- result$par[1]       
+sigma_MLE <- result$par[2]   
+
+mu_MLE
+sigma_MLE
+```
+
+#### MOM
+
+##### Lambda Estimate
+
+```{r}
+lambda_MOM <- mean(N4)/4
+lambda_MOM
+```
+
+##### Mu and Sigma estimates
+
+```{r}
+sample_moment <- c(mean(claim_amounts), var(claim_amounts))
+
+distribution_moment <- function(v) {
+  mu <- v[1]
+  sigma <- v[2]
+  return(c(
+    exp(mu + sigma^2/2),
+    (exp(sigma^2)-1)*exp(2*mu + sigma^2)
+  ))
+}
+
+objective_function <- function(x) {
+  V <- distribution_moment(x) - sample_moment
+  return(V[1]^2 + V[2]^2)
+}
+
+
+result <- optim(
+  par = c(1,1),
+  fn = objective_function
+)
+
+
+mu_MOM <- result$par[1]       
+sigma_MOM <- result$par[2]    
+
+mu_MOM
+sigma_MOM
+```
+
+## Question 2
+
+### Classical Risk Model
+
+### Simulating one sample path of the surplus process until t=12
+
+```{r}
+
+set.seed(101)
+
+lambda <- lambda_MOM
+mu <- mu_MOM
+sigma <- sigma_MOM
+
+T <- 12
+u <- 10
+c <- 3.5
+
+U <- numeric(T+1)
+U[1] <- u
+
+for (i in 1:T){
+  N <- rpois(1, lambda)
+  claim <- sum(rlnorm(N, meanlog = mu, sdlog = sigma))
+  if (U[i] == 0)
+  {U[i + 1] <- 0}
+  else
+  {U[i + 1] <- U[i] + c - claim
+    if (U[i + 1] < 0)
+    {U[i + 1] <- 0}
+  }
+}
+
+t <- 0:T
+
+plot(t, U, type = "s", main = "Surplus Process",xlab = "t", ylab = "U(t)")
+text(t, U, labels = round(U, 2), pos = 3,cex = 0.7)
+```
+
+## Question 3
+
+### Ruin Probability by time 12 (150,000 simulation)
+
+```{r}
+set.seed(101)
+
+lambda <- lambda_MOM
+mu <- mu_MOM
+sigma <- sigma_MOM
+
+T <- 12
+u <- 10
+c <- 3.5
+simu_Num <- 150000
+
+ruin <- numeric(simu_Num)
+
+for (i in 1:simu_Num)
+{
+  U <- numeric(T+1)
+  U[1] <- u
+  
+  for (j in 1:T)
+  {N <- rpois(1, lambda)
+    claim <- sum(rlnorm(N, meanlog = mu, sdlog = sigma))
+    if (U[j] == 0)
+    {U[j + 1] <- 0}
+    else
+    {U[j + 1] <- U[j] + c - claim
+      if (U[j + 1] < 0)
+      {U[j + 1] <- 0
+        ruin[i] <- 1
+        break}
+    }
+  }
+}
+
+ruin_p <- sum(ruin) / simu_Num
+
+ruin_p
+```
+
+## Question 4
+
+### Estimated ruin probability by time 12
+
+#### Option A
+
+```{r}
+set.seed(101)
+
+lambda <- lambda_MOM
+mu <- mu_MOM
+sigma <- sigma_MOM
+
+T <- 12
+u <- 10
+c <- 3.5 - 0.7
+simu_num <- 150000
+
+ruin_A <- numeric(simu_num)
+
+for (i in 1:simu_num)
+{U <- numeric(T + 1)
+  U[1] <- u
+  for (j in 1:T)
+  {N <- rpois(1, lambda)
+    claim <- sum(0.75 * rlnorm(N,meanlog = mu,sdlog = sigma))
+    if (U[j] == 0)
+    {U[j + 1] <- 0}
+    else
+    {U[j + 1] <- U[j] + c - claim
+      if (U[j + 1] < 0)
+      {U[j + 1] <- 0
+        ruin_A[i] <- 1
+        break}
+    }
+  }
+}
+
+ruin_p_A <- sum(ruin_A) / simu_num
+ruin_p_A
+```
+
+#### Option B
+
+```{r}
+set.seed(101)
+
+lambda <- lambda_MOM
+mu <- mu_MOM
+sigma <- sigma_MOM
+
+T <- 12
+u <- 10
+c <- 3.5 - 0.9
+simu_num <- 150000
+
+ruin_B <- numeric(simu_num)
+
+for (i in 1:simu_num)
+{U <- numeric(T + 1)
+  U[1] <- u
+  for (j in 1:T)
+  {N <- rpois(1, lambda)
+    claim_amount <- rlnorm(N,meanlog = mu,sdlog = sigma)
+    claim <- sum(pmin(claim_amount, 1))
+    if (U[j] == 0)
+    {U[j + 1] <- 0}
+    else
+    {U[j + 1] <- U[j] + c - claim
+      if (U[j + 1] < 0)
+      {U[j + 1] <- 0
+        ruin_B[i] <- 1
+        break}
+    }
+  }
+}
+
+ruin_p_B <- sum(ruin_B) / simu_num
+ruin_p_B
+```
+
+## Question 6
+
+### Combined strategy
+
+```{r}
+set.seed(101)
+
+lambda <- lambda_MOM
+mu <- mu_MOM
+sigma <- sigma_MOM
+
+T <- 12
+u <- 10
+c <- 3.5 - 0.7 - 0.9
+simu_num <- 150000
+
+ruin_combined <- numeric(simu_num)
+
+for (i in 1:simu_num)
+{U <- numeric(T + 1)
+  U[1] <- u
+  for (j in 1:T)
+  {N <- rpois(1, lambda)
+    claim_amount <- rlnorm(N,meanlog = mu,sdlog = sigma)
+    claim <- sum(pmin(0.75 * claim_amount, 1))
+    if (U[j] == 0)
+    {U[j + 1] <- 0}
+    else
+    {U[j + 1] <- U[j] + c - claim
+      if (U[j + 1] < 0)
+      {U[j + 1] <- 0
+        ruin_combined[i] <- 1
+        break}
+    }
+  }
+}
+
+ruin_p_combined <- sum(ruin_combined) / simu_num
+ruin_p_combined
+```
